@@ -1,0 +1,28 @@
+# Local secrets & environment configuration
+.env
+.env.*
+config/database.php
+config/db.local.php
+*.secret
+*.key
+*.pem
+
+# Local deployment scripts & backups
+update-ke-server*.bat
+*.bak
+*.sql.gz
+*.dump
+
+# Local Arduino build artifacts & secrets header
+firmware/**/secrets.h
+firmware/**/build/
+*.bin
+*.elf
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

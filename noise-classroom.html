@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Noise Classroom | Monitoring Kebisingan Ruang Kelas IoT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/noise-classroom.css?v=3">
+  <script src="/js/noise-classroom.js?v=3" defer></script>
+</head>
+<body>
+  <a class="nc-skip-link" href="#main-content">Lewati ke konten utama</a>
+
+  <header class="nc-header">
+    <div class="nc-container nc-header-inner">
+      <div class="nc-brand" aria-label="Smart Classroom Noise Monitor">
+        <span class="nc-brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square">
+            <path d="M4 14v-4"></path>
+            <path d="M8 18V6"></path>
+            <path d="M12 21V3"></path>
+            <path d="M16 17V7"></path>
+            <path d="M20 14v-4"></path>
+          </svg>
+        </span>
+        <span class="nc-brand-text">Noise Classroom</span>
+      </div>
+
+      <nav class="nc-nav" aria-label="Navigasi utama" role="tablist">
+        <button
+          type="button"
+          id="nav-classroom"
+          class="nc-nav-btn is-active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-classroom"
+        >Classroom</button>
+        <button
+          type="button"
+          id="nav-login"
+          class="nc-nav-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-admin"
+        >Login</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="nc-main">
+    <div class="nc-container">
+      <div id="nc-toast" class="nc-toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- TAB 1: CLASSROOM MONITORING -->
+      <section id="panel-classroom" class="nc-view" role="tabpanel" aria-labelledby="nav-classroom">
+        <div class="nc-page-head">
+          <div>
+            <h1 class="nc-page-title">Monitoring Kebisingan Ruang Kelas</h1>
+            <p class="nc-page-subtitle" id="classroom-subtitle">
+              Pembacaan tingkat suara ruang kelas secara langsung dari sensor INMP441 dan ESP32-S3.
+            </p>
+          </div>
+
+          <div class="nc-toolbar" aria-label="Kontrol pembaruan data">
+            <button type="button" id="btn-toggle-poll" class="nc-btn nc-btn-secondary" aria-pressed="false">
+              Jeda Pembaruan
+            </button>
+            <button type="button" id="btn-manual-refresh" class="nc-btn nc-btn-primary">
+              Segarkan
+            </button>
+          </div>
+        </div>
+
+        <!-- Loading State -->
+        <div id="classroom-loading" class="nc-state-box" role="status" aria-live="polite">
+          <div class="nc-loader-bar" aria-hidden="true"></div>
+          <h2 class="nc-state-title">Memuat data kebisingan ruang kelas</h2>
+          <p class="nc-state-desc">Menghubungi server untuk mengambil status sensor dan riwayat terbaru.</p>
+        </div>
+
+        <!-- Error State -->
+        <div id="classroom-error" class="nc-state-box nc-state-error" role="alert" hidden>
+          <h2 class="nc-state-title">Gagal mengambil data dari server</h2>
+          <p id="classroom-error-msg" class="nc-state-desc">Koneksi ke API monitoring terputus.</p>
+          <button type="button" id="btn-retry-load" class="nc-btn nc-btn-primary">Coba Lagi</button>
+        </div>
+
+        <!-- Locked State (when access_mode = admin_only) -->
+        <div id="classroom-locked" class="nc-state-box" hidden>
+          <h2 class="nc-state-title">Akses halaman sedang dikunci oleh Admin</h2>
+          <p class="nc-state-desc">
+            Mode akses privat ketat sedang aktif. Masuk dengan akun Admin untuk melihat data ruangan.
+          </p>
+          <button type="button" id="btn-go-login-locked" class="nc-btn nc-btn-primary">Buka Login Admin</button>
+        </div>
+
+        <!-- Empty State (0 rooms registered) -->
+        <div id="classroom-empty" class="nc-state-box" hidden>
+          <h2 class="nc-state-title">Belum ada ruang kelas yang terdaftar</h2>
+          <p class="nc-state-desc">
+            Masuk melalui menu Login sebagai Admin untuk menambahkan ruang kelas pertama dan mendapatkan Device API Key ESP32-S3.
+          </p>
+          <button type="button" id="btn-go-login-empty" class="nc-btn nc-btn-primary">Login untuk Tambah Ruang</button>
+        </div>
+
+        <!-- Active Monitoring Workspace -->
+        <div id="classroom-content" hidden>
+          <!-- Shown only when 2 or more active rooms exist -->
+          <section id="room-switcher-section" class="nc-switcher-wrap" aria-label="Pilih ruang kelas" hidden>
+            <div class="nc-switcher-head">
+              <h2 class="nc-section-label">Daftar Ruang Kelas Aktif</h2>
+              <span id="room-switcher-count" class="nc-meta-note"></span>
+            </div>
+            <div id="room-switcher-grid" class="nc-switcher-grid" role="list"></div>
+          </section>
+
+          <!-- Primary Acoustic Instrument Band (Asymmetric 2-zone layout) -->
+          <section class="nc-instrument-band" aria-label="Pembacaan desibel utama">
+            <div class="nc-meter-panel">
+              <div class="nc-meter-top">
+                <div>
+                  <h2 id="active-room-name" class="nc-room-heading">Nama Ruang</h2>
+                  <p id="active-room-meta" class="nc-room-meta">Kode ruang dan lokasi</p>
+                </div>
+                <span id="active-status-badge" class="nc-status-pill is-offline">Offline</span>
+              </div>
+
+              <div class="nc-db-readout-row">
+                <div class="nc-db-main">
+                  <span id="active-db-value" class="nc-db-figure">--.-</span>
+                  <span class="nc-db-unit">dB SPL</span>
+                </div>
+                <div class="nc-db-extrema">
+                  <div class="nc-mini-metric">
+                    <span class="nc-mini-label">Puncak terakhir</span>
+                    <span id="active-db-max" class="nc-mini-val">--</span>
+                  </div>
+                  <div class="nc-mini-metric">
+                    <span class="nc-mini-label">Minimum terakhir</span>
+                    <span id="active-db-min" class="nc-mini-val">--</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Calibrated 0-100 dB Scale Bar -->
+              <div class="nc-scale-block" aria-label="Skala intensitas suara 0 sampai 100 dB">
+                <div class="nc-scale-track">
+                  <div id="scale-fill" class="nc-scale-fill" style="width: 0%;"></div>
+                  <div id="scale-marker-warn" class="nc-scale-marker is-warn" title="Batas Ramai"></div>
+                  <div id="scale-marker-danger" class="nc-scale-marker is-danger" title="Batas Bising"></div>
+                </div>
+                <div class="nc-scale-ticks" aria-hidden="true">
+                  <span>0 dB</span>
+                  <span>25 dB</span>
+                  <span>50 dB</span>
+                  <span>75 dB</span>
+                  <span>100 dB</span>
+                </div>
+                <p id="scale-threshold-caption" class="nc-scale-caption"></p>
+              </div>
+            </div>
+
+            <aside class="nc-telemetry-panel" aria-label="Status perangkat dan ringkasan periode">
+              <h2 class="nc-section-label">Status Perangkat IoT</h2>
+              <dl class="nc-kv-list">
+                <div class="nc-kv-row">
+                  <dt>Koneksi Sensor</dt>
+                  <dd id="tel-connection" class="nc-kv-val">Menunggu data</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Terakhir Diterima</dt>
+                  <dd id="tel-last-seen" class="nc-kv-val">Belum ada</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Sinyal WiFi (RSSI)</dt>
+                  <dd id="tel-rssi" class="nc-kv-val">Belum tersedia</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Interval Refresh</dt>
+                  <dd id="tel-refresh" class="nc-kv-val">3 detik</dd>
+                </div>
+              </dl>
+
+              <h3 class="nc-section-label nc-sub-heading">Ringkasan Rentang Terpilih</h3>
+              <dl class="nc-kv-list">
+                <div class="nc-kv-row">
+                  <dt>Rata-rata</dt>
+                  <dd id="sum-avg" class="nc-kv-val">--</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Puncak Tertinggi</dt>
+                  <dd id="sum-max" class="nc-kv-val">--</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Terendah</dt>
+                  <dd id="sum-min" class="nc-kv-val">--</dd>
+                </div>
+                <div class="nc-kv-row">
+                  <dt>Kejadian Bising</dt>
+                  <dd id="sum-loud" class="nc-kv-val">--</dd>
+                </div>
+              </dl>
+            </aside>
+          </section>
+
+          <!-- Live Acoustic Trend Chart -->
+          <section class="nc-chart-panel" aria-label="Grafik tren kebisingan">
+            <div class="nc-chart-head">
+              <div>
+                <h2 id="chart-question-title" class="nc-chart-title">Tren Tingkat Kebisingan Ruang Kelas</h2>
+                <p id="chart-subtitle" class="nc-chart-subtitle">
+                  Menampilkan rata-rata dB SPL beserta garis ambang batas ramai dan bising.
+                </p>
+              </div>
+              <div class="nc-range-group" role="group" aria-label="Pilih rentang waktu grafik">
+                <button type="button" class="nc-range-btn is-active" data-range="15m">15 Menit</button>
+                <button type="button" class="nc-range-btn" data-range="1h">1 Jam</button>
+                <button type="button" class="nc-range-btn" data-range="6h">6 Jam</button>
+                <button type="button" class="nc-range-btn" data-range="24h">24 Jam</button>
+              </div>
+            </div>
+
+            <div class="nc-chart-canvas-wrap">
+              <canvas id="noise-chart" aria-label="Grafik garis tingkat kebisingan ruang kelas" role="img"></canvas>
+              <div id="chart-empty-overlay" class="nc-chart-empty" hidden>
+                <p>Belum ada data sensor masuk untuk rentang waktu ini.</p>
+                <p class="nc-chart-empty-hint">Pastikan ESP32-S3 aktif, tersambung WiFi, dan memakai Device API Key ruangan ini.</p>
+              </div>
+              <div id="chart-tooltip" class="nc-chart-tooltip" hidden></div>
+            </div>
+
+            <div class="nc-chart-legend" aria-label="Legenda grafik">
+              <span class="nc-legend-item"><span class="nc-legend-swatch is-avg"></span>Rata-rata dB</span>
+              <span class="nc-legend-item"><span class="nc-legend-swatch is-max"></span>Puncak dB</span>
+              <span class="nc-legend-item"><span class="nc-legend-swatch is-warn"></span>Batas Ramai</span>
+              <span class="nc-legend-item"><span class="nc-legend-swatch is-danger"></span>Batas Bising</span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB 2: ADMIN LOGIN & ADMIN SETTING -->
+      <section id="panel-admin" class="nc-view" role="tabpanel" aria-labelledby="nav-login" hidden>
+        <!-- Login Card (shown when not authenticated as Admin) -->
+        <div id="admin-login-view" class="nc-login-shell">
+          <div class="nc-login-card">
+            <h2 class="nc-login-title">Login Admin Setting</h2>
+            <p class="nc-login-desc">
+              Hanya akun dengan peran Admin yang dapat mengelola ruang kelas, Device API Key ESP32-S3, kalibrasi sensor, dan pengaturan sistem.
+            </p>
+
+            <div id="login-error-box" class="nc-alert nc-alert-error" role="alert" hidden></div>
+
+            <form id="admin-login-form" class="nc-form" novalidate>
+              <div class="nc-field">
+                <label for="login-identifier">Username atau Email Admin</label>
+                <input
+                  id="login-identifier"
+                  name="identifier"
+                  type="text"
+                  autocomplete="username"
+                  placeholder="Masukkan username atau email admin"
+                  required
+                >
+              </div>
+
+              <div class="nc-field">
+                <label for="login-password">Password</label>
+                <div class="nc-pass-wrap">
+                  <input
+                    id="login-password"
+                    name="password"
+                    type="password"
+                    autocomplete="current-password"
+                    placeholder="Masukkan password admin"
+                    required
+                  >
+                  <button
+                    type="button"
+                    id="btn-toggle-pass"
+                    class="nc-pass-toggle"
+                    aria-label="Tampilkan password"
+                    aria-pressed="false"
+                  >Lihat</button>
+                </div>
+              </div>
+
+              <button type="submit" id="btn-login-submit" class="nc-btn nc-btn-primary nc-btn-full">
+                Masuk sebagai Admin
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Admin Setting Workspace (shown after Admin login) -->
+        <div id="admin-settings-view" hidden>
+          <div class="nc-admin-head">
+            <div>
+              <h2 class="nc-page-title">Admin Setting Smart Classroom Noise</h2>
+              <p id="admin-identity" class="nc-page-subtitle">Masuk sebagai Admin</p>
+            </div>
+            <div class="nc-admin-head-actions">
+              <button type="button" id="btn-admin-refresh" class="nc-btn nc-btn-secondary">Muat Ulang</button>
+              <button type="button" id="btn-admin-logout" class="nc-btn nc-btn-danger">Keluar</button>
+            </div>
+          </div>
+
+          <div id="admin-loading" class="nc-state-box" role="status" hidden>
+            <div class="nc-loader-bar" aria-hidden="true"></div>
+            <h3 class="nc-state-title">Memuat data konfigurasi Admin</h3>
+            <p class="nc-state-desc">Mengambil daftar ruang kelas dan pengaturan server.</p>
+          </div>
+
+          <div id="admin-error" class="nc-state-box nc-state-error" role="alert" hidden>
+            <h3 class="nc-state-title">Gagal memuat Admin Setting</h3>
+            <p id="admin-error-msg" class="nc-state-desc"></p>
+            <button type="button" id="btn-admin-retry" class="nc-btn nc-btn-primary">Coba Lagi</button>
+          </div>
+
+          <!-- One-Time Device API Key Banner -->
+          <div id="device-key-banner" class="nc-key-banner" role="region" aria-label="Device API Key baru" hidden>
+            <div class="nc-key-banner-head">
+              <div>
+                <h3 class="nc-key-banner-title">Device API Key Siap Disalin (Ditampilkan Sekali)</h3>
+                <p class="nc-key-banner-desc">
+                  Tempel token ini ke konstanta <code>DEVICE_API_KEY</code> pada firmware ESP32-S3. Server hanya menyimpan hash demi keamanan.
+                </p>
+              </div>
+              <button type="button" id="btn-close-key-banner" class="nc-btn nc-btn-secondary">Tutup</button>
+            </div>
+            <div class="nc-key-code-row">
+              <code id="generated-device-key" class="nc-code-block"></code>
+              <button type="button" id="btn-copy-device-key" class="nc-btn nc-btn-accent">Salin API Key</button>
+            </div>
+          </div>
+
+          <div id="admin-workspace" hidden>
+            <!-- Summary Strip (real counts only) -->
+            <div class="nc-admin-stats" aria-label="Ringkasan perangkat">
+              <div class="nc-stat-item">
+                <span class="nc-stat-label">Total Ruang</span>
+                <span id="adm-stat-total" class="nc-stat-num">0</span>
+              </div>
+              <div class="nc-stat-item">
+                <span class="nc-stat-label">Ruang Aktif</span>
+                <span id="adm-stat-active" class="nc-stat-num">0</span>
+              </div>
+              <div class="nc-stat-item">
+                <span class="nc-stat-label">Sensor Online</span>
+                <span id="adm-stat-online" class="nc-stat-num">0</span>
+              </div>
+              <div class="nc-stat-item">
+                <span class="nc-stat-label">Total Log Tersimpan</span>
+                <span id="adm-stat-logs" class="nc-stat-num">0</span>
+              </div>
+            </div>
+
+            <!-- Row 1: Daftar Ruang + Endpoint (kiri) sejajar tinggi dengan Form Ruang (kanan) -->
+            <div class="nc-admin-grid nc-admin-grid-top">
+              <div class="nc-admin-col-stack">
+                <section class="nc-card nc-card-grow" aria-label="Daftar ruang kelas">
+                  <div class="nc-card-head">
+                    <div class="nc-card-head-text">
+                      <h3 class="nc-card-title">1. Manajemen Ruang Kelas</h3>
+                      <p class="nc-card-desc">Jika hanya 1 ruang aktif, halaman Classroom otomatis fokus menampilkan 1 ruang tersebut.</p>
+                    </div>
+                    <button type="button" id="btn-new-room" class="nc-btn nc-btn-secondary nc-btn-sm">Reset Form</button>
+                  </div>
+
+                  <div id="admin-rooms-empty" class="nc-inline-empty" hidden>
+                    Belum ada ruang kelas terdaftar. Isi formulir di sebelah kanan untuk mendaftarkan ruang pertama dan membuat Device API Key ESP32-S3.
+                  </div>
+
+                  <div id="admin-rooms-list" class="nc-rooms-list"></div>
+                </section>
+
+                <section class="nc-card" aria-label="Konfigurasi endpoint ESP32-S3">
+                  <h3 class="nc-card-title">2. Endpoint Ingest ESP32-S3</h3>
+                  <p class="nc-card-desc">Tempel alamat dan header berikut pada firmware ESP32-S3 + INMP441.</p>
+
+                  <div class="nc-endpoint-box">
+                    <div class="nc-field">
+                      <label for="endpoint-url-display">URL Ingest (POST HTTPS)</label>
+                      <div class="nc-copy-row">
+                        <input id="endpoint-url-display" type="text" readonly value="">
+                        <button type="button" id="btn-copy-endpoint" class="nc-btn nc-btn-secondary">Salin URL</button>
+                      </div>
+                    </div>
+
+                    <p class="nc-snippet-label">Format Header &amp; Payload JSON:</p>
+                    <pre class="nc-pre">X-Device-Key: &lt;API_KEY_RUANGAN&gt;
+Content-Type: application/json
+{"db_avg":54.2,"db_max":66.5,"db_min":44.1,
+ "rssi":-61,"firmware":"esp32s3-inmp441-v1.0"}</pre>
+                  </div>
+                </section>
+              </div>
+
+              <section class="nc-card nc-card-form" aria-label="Formulir ruang, ambang batas, dan kalibrasi">
+                <div class="nc-card-head">
+                  <div class="nc-card-head-text">
+                    <h3 id="room-form-title" class="nc-card-title">Tambah Ruang Kelas Baru</h3>
+                    <p class="nc-card-desc">Atur identitas ruang, ambang batas dB, serta offset kalibrasi sensor tanpa upload ulang ESP32.</p>
+                  </div>
+                  <button type="button" id="btn-cancel-edit" class="nc-btn nc-btn-secondary nc-btn-sm" hidden>Batal Edit</button>
+                </div>
+
+                <div id="room-form-alert" class="nc-alert" role="alert" hidden></div>
+
+                <form id="room-editor-form" class="nc-form nc-form-fill" novalidate>
+                  <input type="hidden" id="room-id" value="">
+
+                  <div class="nc-form-row">
+                    <div class="nc-field">
+                      <label for="room-code">Kode Ruang</label>
+                      <input id="room-code" type="text" placeholder="Contoh: R-101" maxlength="36" required>
+                    </div>
+                    <div class="nc-field">
+                      <label for="room-name">Nama Ruang Kelas</label>
+                      <input id="room-name" type="text" placeholder="Contoh: Ruang Teori 101" maxlength="120" required>
+                    </div>
+                  </div>
+
+                  <div class="nc-field">
+                    <label for="room-location">Lokasi / Gedung (Opsional)</label>
+                    <input id="room-location" type="text" placeholder="Contoh: Gedung B, Lantai 2" maxlength="150">
+                  </div>
+
+                  <div class="nc-form-row">
+                    <div class="nc-field">
+                      <label for="room-warn">Batas Ramai / Kuning (dB)</label>
+                      <input id="room-warn" type="number" step="0.5" min="20" max="110" value="50.0" required>
+                    </div>
+                    <div class="nc-field">
+                      <label for="room-danger">Batas Bising / Merah (dB)</label>
+                      <input id="room-danger" type="number" step="0.5" min="25" max="125" value="65.0" required>
+                    </div>
+                  </div>
+
+                  <div class="nc-field">
+                    <label for="room-calibration">Offset Kalibrasi Sensor (dB)</label>
+                    <input id="room-calibration" type="number" step="0.5" min="-40" max="40" value="0.0" required>
+                    <p id="calibration-preview" class="nc-field-help">
+                      Gunakan selisih terhadap Sound Level Meter. Nilai akhir = Raw dB + Offset.
+                    </p>
+                  </div>
+
+                  <label class="nc-checkbox-row" for="room-active">
+                    <input id="room-active" type="checkbox" checked>
+                    <span>Tampilkan ruangan ini di halaman Classroom</span>
+                  </label>
+
+                  <div class="nc-form-footer">
+                    <button type="submit" id="btn-save-room" class="nc-btn nc-btn-primary nc-btn-full">
+                      Simpan Ruang &amp; Buat API Key
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
+
+            <!-- Row 2: Export CSV & Reset Log (kiri) sejajar 1:1 dengan Pengaturan Sistem (kanan) -->
+            <div class="nc-admin-grid nc-admin-grid-bottom">
+              <section class="nc-card nc-card-flex" aria-label="Export data CSV dan reset log">
+                <div>
+                  <h3 class="nc-card-title">3. Export Data CSV &amp; Reset Log</h3>
+                  <p class="nc-card-desc">Unduh riwayat pengukuran kebisingan untuk lampiran Tugas Akhir atau bersihkan log percobaan sebelum presentasi.</p>
+                </div>
+
+                <div class="nc-form nc-form-fill nc-mt-14">
+                  <div class="nc-form-row">
+                    <div class="nc-field">
+                      <label for="export-room">Pilih Ruangan</label>
+                      <select id="export-room">
+                        <option value="0">Semua Ruangan</option>
+                      </select>
+                    </div>
+                    <div class="nc-field">
+                      <label for="export-days">Rentang Hari</label>
+                      <select id="export-days">
+                        <option value="1">1 Hari Terakhir</option>
+                        <option value="7" selected>7 Hari Terakhir</option>
+                        <option value="14">14 Hari Terakhir</option>
+                        <option value="30">30 Hari Terakhir</option>
+                        <option value="90">90 Hari Terakhir</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p class="nc-field-help">
+                    Berkas CSV memuat timestamp WIB, kode ruang, raw dB, calibrated dB, puncak, minimum, status, dan RSSI WiFi.
+                  </p>
+                  <div class="nc-form-footer nc-action-pair">
+                    <button type="button" id="btn-export-csv" class="nc-btn nc-btn-primary nc-btn-full">Unduh Laporan CSV</button>
+                    <button type="button" id="btn-clear-all-logs" class="nc-btn nc-btn-danger nc-btn-full">Reset Semua Log</button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="nc-card nc-card-flex" aria-label="Pengaturan akses, retensi, dan tampilan">
+                <div>
+                  <h3 class="nc-card-title">4. Pengaturan Sistem &amp; Keamanan</h3>
+                  <p class="nc-card-desc">Kendalikan privasi tampilan, interval pembaruan, serta retensi database server lokal.</p>
+                </div>
+
+                <div id="settings-form-alert" class="nc-alert" role="alert" hidden></div>
+
+                <form id="global-settings-form" class="nc-form nc-form-fill nc-mt-14" novalidate>
+                  <div class="nc-field">
+                    <label for="set-access-mode">Mode Akses Halaman Classroom</label>
+                    <select id="set-access-mode">
+                      <option value="unlisted">Unlisted (Dapat dibuka langsung via URL tanpa login)</option>
+                      <option value="admin_only">Privat Ketat (Wajib login Admin untuk melihat grafik)</option>
+                    </select>
+                  </div>
+
+                  <div class="nc-form-row">
+                    <div class="nc-field">
+                      <label for="set-refresh">Interval Refresh Web</label>
+                      <select id="set-refresh">
+                        <option value="2">2 detik</option>
+                        <option value="3">3 detik</option>
+                        <option value="5">5 detik</option>
+                        <option value="10">10 detik</option>
+                      </select>
+                    </div>
+                    <div class="nc-field">
+                      <label for="set-offline">Batas Waktu Offline (detik)</label>
+                      <input id="set-offline" type="number" min="5" max="300" value="15" required>
+                    </div>
+                  </div>
+
+                  <div class="nc-field">
+                    <label for="set-retention">Retensi Otomatis Log Database (hari)</label>
+                    <input id="set-retention" type="number" min="1" max="90" value="14" required>
+                    <p class="nc-field-help">Log yang lebih tua dari jumlah hari ini dihapus otomatis agar penyimpanan server tetap hemat.</p>
+                  </div>
+
+                  <div class="nc-form-footer">
+                    <button type="submit" id="btn-save-settings" class="nc-btn nc-btn-primary nc-btn-full">
+                      Simpan Pengaturan Sistem
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="nc-footer">
+    <div class="nc-container nc-footer-inner">
+      <span>Smart Classroom Noise Monitoring IoT (ESP32-S3 N16R8 + INMP441)</span>
+      <span id="footer-server-time">Pemrosesan audio lokal tanpa penyimpanan rekaman suara</span>
+    </div>
+  </footer>
+
+  <!-- Accessible Confirmation Modal -->
+  <div id="nc-modal-backdrop" class="nc-modal-backdrop" hidden>
+    <div id="nc-modal" class="nc-modal" role="dialog" aria-modal="true" aria-labelledby="nc-modal-title" aria-describedby="nc-modal-desc">
+      <h3 id="nc-modal-title" class="nc-modal-title">Konfirmasi Tindakan</h3>
+      <p id="nc-modal-desc" class="nc-modal-desc"></p>
+      <div class="nc-modal-actions">
+        <button type="button" id="nc-modal-cancel" class="nc-btn nc-btn-secondary">Batal</button>
+        <button type="button" id="nc-modal-confirm" class="nc-btn nc-btn-danger">Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
